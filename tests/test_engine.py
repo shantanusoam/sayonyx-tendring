@@ -294,11 +294,17 @@ class Pipeline(unittest.TestCase):
     def test_gemini_decision_1_openrouter_wire_format(self, opener):
         response = MagicMock()
         response.read.return_value = json.dumps({
-            "id": "dec-1",
+            "id": "gen-dec-1",
             "model": "google/gemini-decision-1",
-            "decisions": {
-                "sku": {"type": "choice", "answer": "DEMO-4P63"},
-                "exact_fit": {"type": "noul", "answer": True, "p_true": 0.99},
+            "provider": "Google AI Studio",
+            "answers": {
+                "sku": {
+                    "type": "choice",
+                    "choice": "DEMO-4P63",
+                    "probabilities": {"DEMO-4P63": 0.99, "NONE": 0.01},
+                    "confidence": 0.99,
+                },
+                "exact_fit": {"type": "noul", "noul": 0.98, "confidence": 0.98},
             },
         }).encode()
         opener.return_value.__enter__.return_value = response
@@ -307,19 +313,27 @@ class Pipeline(unittest.TestCase):
         choice = chooser({"item": "breaker", "poles": 4, "amps": 63}, CAT)
         self.assertEqual(choice, "DEMO-4P63")
         request = opener.call_args.args[0]
-        self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/decisions")
+        self.assertEqual(request.full_url, "https://openrouter.ai/api/alpha/decisions")
         sent = json.loads(request.data)
         self.assertEqual(sent["model"], "google/gemini-decision-1")
         self.assertEqual(sent["questions"]["sku"]["type"], "choice")
         self.assertEqual(sent["questions"]["exact_fit"]["type"], "noul")
 
         response.read.return_value = json.dumps({
-            "decisions": {
-                "sku": {"type": "choice", "answer": "DEMO-4P63"},
-                "exact_fit": {"type": "noul", "answer": False, "p_true": 0.05},
+            "answers": {
+                "sku": {"type": "choice", "choice": "DEMO-4P63"},
+                "exact_fit": {"type": "noul", "noul": 0.05},
             },
         }).encode()
         self.assertIsNone(gemini_decision_choice({"item": "breaker", "poles": 4, "amps": 100}, CAT))
+
+        response.read.return_value = json.dumps({
+            "answers": {
+                "sku": {"type": "refusal"},
+                "exact_fit": {"type": "noul", "noul": 0.99},
+            },
+        }).encode()
+        self.assertIsNone(gemini_decision_choice({"item": "breaker", "poles": 4, "amps": 63}, CAT))
 
     @patch.dict("os.environ", JEV_API_KEY="jv_live_test")
     @patch("engine.assess.urlopen")

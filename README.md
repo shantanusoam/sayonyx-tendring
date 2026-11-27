@@ -38,10 +38,10 @@ The default assessment is a deterministic baseline (`exact-fields`). Every model
     # OpenRouter chat completions (OPENROUTER_API_KEY, OPENROUTER_MODEL)
     python3 -m engine assess fixtures/catalogue.json --provider openrouter
 
-    # Google: Gemini Decision 1 via OpenRouter Decisions API (/api/v1/decisions)
+    # Google: Gemini Decision 1 via OpenRouter Decisions API (/api/alpha/decisions)
     python3 -m engine assess fixtures/catalogue.json --provider gemini-decision-1
 
-    # TypeSafe AI Jev Decision API (/v1/systemone with JEV_API_KEY, or OpenRouter typesafe/jev-1.13)
+    # TypeSafe AI Jev Decision API (OpenRouter typesafe/jev-1.14 at /api/alpha/decisions, or direct /v1/systemone with JEV_API_KEY)
     python3 -m engine assess fixtures/catalogue.json --provider jev
 
     # Held-out evaluation harness
