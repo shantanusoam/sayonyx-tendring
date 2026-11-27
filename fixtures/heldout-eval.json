@@ -1,0 +1,108 @@
+[
+  {
+    "name": "heldout_exact_match_63a",
+    "publisher": "cppp-eprocure",
+    "event": {
+      "facts": {
+        "tender": "CPWD-2026-BOQ-1",
+        "revision": 1,
+        "item": "breaker",
+        "quantity": 24,
+        "unit": "nos",
+        "poles": 4,
+        "amps": 63,
+        "eligibility_clauses": [
+          {"clause": "oem_authorization_required", "value": true, "locator": "Sheet2!D1"},
+          {"clause": "installation_required", "value": true, "locator": "Sheet2!D1"}
+        ]
+      },
+      "evidence": {"sha256": "h1", "locator": "Sheet2!A3:F3", "source": "cppp-eprocure"}
+    },
+    "catalogue": [
+      {"sku": "DEMO-4P63", "item": "breaker", "poles": 4, "amps": 63},
+      {"sku": "DEMO-2P40", "item": "isolator", "poles": 2, "amps": 40}
+    ],
+    "expected_sku": "DEMO-4P63",
+    "expected_status": "spec_match"
+  },
+  {
+    "name": "heldout_amended_100a_unmatched",
+    "publisher": "cppp-eprocure",
+    "event": {
+      "facts": {
+        "tender": "CPWD-2026-BOQ-1",
+        "revision": 2,
+        "item": "breaker",
+        "quantity": 48,
+        "unit": "nos",
+        "poles": 4,
+        "amps": 100
+      },
+      "evidence": {"sha256": "h2", "locator": "Sheet2!A5:F5", "source": "cppp-eprocure"}
+    },
+    "catalogue": [
+      {"sku": "DEMO-4P63", "item": "breaker", "poles": 4, "amps": 63}
+    ],
+    "expected_sku": null,
+    "expected_status": "needs_review"
+  },
+  {
+    "name": "heldout_ambiguous_two_plausible_skus",
+    "publisher": "assam-ocds",
+    "event": {
+      "facts": {
+        "tender": "ocds-assam-2026-PWD-0042",
+        "revision": 1,
+        "item": "breaker",
+        "quantity": 24,
+        "unit": "nos",
+        "poles": 4,
+        "amps": 63
+      },
+      "evidence": {"sha256": "h3", "locator": "tender.items[0]", "source": "assam-ocds"}
+    },
+    "catalogue": [
+      {"sku": "DEMO-4P63-A", "item": "breaker", "poles": 4, "amps": 63},
+      {"sku": "DEMO-4P63-B", "item": "breaker", "poles": 4, "amps": 63}
+    ],
+    "expected_sku": null,
+    "expected_status": "needs_review"
+  },
+  {
+    "name": "heldout_missing_specs_notice_only",
+    "publisher": "iitk-gem",
+    "event": {
+      "facts": {
+        "tender": "GEM/2025/B/6703910",
+        "revision": 1,
+        "deadline": "2025-09-29T18:00:00+05:30"
+      },
+      "evidence": {"sha256": "h4", "locator": "page 1: Bid End Date/Time", "source": "iitk-gem"}
+    },
+    "catalogue": [
+      {"sku": "DEMO-4P63", "item": "breaker", "poles": 4, "amps": 63}
+    ],
+    "expected_sku": null,
+    "expected_status": "needs_review"
+  },
+  {
+    "name": "heldout_cancelled_tender_withdrawn",
+    "publisher": "iitk-gem",
+    "event": {
+      "facts": {
+        "tender": "GEM/2025/B/6924530",
+        "revision": 2,
+        "status": "cancelled",
+        "item": "breaker",
+        "poles": 4,
+        "amps": 63
+      },
+      "evidence": {"sha256": "h5", "locator": "page 1: Bid Status: Cancelled", "source": "iitk-gem"}
+    },
+    "catalogue": [
+      {"sku": "DEMO-4P63", "item": "breaker", "poles": 4, "amps": 63}
+    ],
+    "expected_sku": null,
+    "expected_status": "withdrawn_cancelled"
+  }
+]
