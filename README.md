@@ -6,34 +6,47 @@ A local Python 3.12 reference implementation of the government tender feed. Star
     make demo
     python3 -m engine changes --after 1
     python3 -m engine changes --csv
+    python3 -m engine snapshot
+    python3 -m engine portals
+    python3 -m engine evaluate fixtures/catalogue.json
     make serve
 
-Read http://127.0.0.1:8765/v1/changes?after=0 in a second terminal. Records include a commit-order cursor, a release, its original source digest and the changed fields. Repeat the demo to check replay. The default DB is .local/tenders.sqlite. Supply --db PATH before the command to start an independent ledger. The server is a loopback-only development reader for the synthetic public stream.
+Read `http://127.0.0.1:8765/v1/changes?after=0`, `http://127.0.0.1:8765/v1/snapshot`, `http://127.0.0.1:8765/v1/portals`, or `http://127.0.0.1:8765/v1/tenders/DEMO-001` in a second terminal. Records include a commit-order cursor, a release, its original source digest and the changed fields. Repeat the demo to check replay. The default DB is `.local/tenders.sqlite`. Supply `--db PATH` before the command to start an independent ledger. The server is a loopback-only development reader.
 
 ## What the demo proves
 
-The first synthetic CSV asks for 24 four-pole 63 A breakers. Its amendment requests 48 at 100 A and extends the deadline. The single demo SKU ceases to match. Each source revision commits its evidence bytes and event atomically. Duplicate bytes at the same revision have no effect; conflicting bytes, gaps and ambiguous matches surface explicitly. This first feed accepts one row per tender revision from one synthetic namespace.
+The first synthetic CSV asks for 24 four-pole 63 A breakers. Its amendment requests 48 at 100 A and extends the deadline. The single demo SKU ceases to match. Each source revision commits its evidence bytes and event atomically. Duplicate bytes at the same revision have no effect; conflicting bytes, gaps and ambiguous matches surface explicitly.
+
+## Supported portal families and BOQ formats
+
+The engine normalizes observations under `(origin, publisher_id, source_event_id)` across five procurement portal families plus the synthetic baseline:
+
+1. **GeM (`gem`)**: Original bid notices (`parse_notice`), deadline extensions (`parse_extension`), and bid cancellations (`parse_cancellation`) with page-one eligibility clause extraction.
+2. **NIC GePNIC / CPPP (`gepnic`)**: Central (`cppp-eprocure`), PSU (`bhel-gepnic`), and 30+ state eProcurement portals (`mahatenders-gepnic`, `up-etender-gepnic`, `gepnic-*`) plus OpenXML `.xlsx` BOQ workbooks (`parse_xlsx_boq`) with cell locators (`Sheet2!A3:F3`), macro rejection, and line-level diffs (`added`, `removed`, `modified`, `moved`, `duplicate_line_ids`).
+3. **Open Contracting Data Standard (`ocds`)**: OCDS release JSON feeds (`assam-ocds`) with item-level specifications and eligibility criteria.
+4. **Institutional Notice Boards (`notice-board`)**: Tabular HTML/text notice boards (`iitk-notice-board`) and captured **Firecrawl** (`/v1/scrape`) envelopes (`parse_firecrawl_board`) with raw-HTTP vs. Firecrawl challenger selection (`compare_crawl_modes`).
+5. **Paid Aggregator Feeds (`paid-feed`)**: Commercial feeds (`tender-impulse`) ingested with independent source lineage for direct-vs-paid recall, critical-change, and lag comparison (`python3 -m engine compare iitk-gem tender-impulse`).
 
 ## Run the official evidence check
 
-Run make official with curl and Poppler's pdftotext installed. It downloads one historical IIT Kanpur-hosted GeM notice and its matching extension, ingests and replays both through a temporary ledger, and removes temporary files. The verified bid is GEM/2025/B/6703910; the initial deadline of 29 September 2025 at 18:00 is extended to 6 October 2025 at 18:00, interpreted in Asia/Kolkata. The offline fixtures (`fixtures/notice-excerpt.txt` and `fixtures/extension-excerpt.txt`) are factual transcriptions of the page-one headers; restricted source PDFs stay local and ephemeral. When the extension is ingested alone without the prior notice, the earlier deadline remains unknown (`null`). [Original notice PDF](https://www.iitk.ac.in/data/tender/file/GeM-Bidding-8374247-19-09-25.pdf) · [Extension PDF](https://www.iitk.ac.in/data/tender/file/extend-GeM-Bid-Finalization-6703910-30-09-25.pdf)
+Run `make official` with `curl` and Poppler's `pdftotext` installed. It downloads two historical IIT Kanpur-hosted GeM notice pairs—`GEM/2025/B/6703910` (notice + deadline extension) and `GEM/2025/B/6924530` (notice + cancellation)—ingests and replays all four documents through a temporary ledger, and removes temporary files. Offline fixtures (`fixtures/notice-excerpt.txt`, `fixtures/extension-excerpt.txt`, `fixtures/cancellation-excerpt.txt`) transcribe only the factual header fields; restricted source PDFs stay local and ephemeral. [Original notice 6703910](https://www.iitk.ac.in/data/tender/file/GeM-Bidding-8374247-19-09-25.pdf) · [Extension 6703910](https://www.iitk.ac.in/data/tender/file/extend-GeM-Bid-Finalization-6703910-30-09-25.pdf) · [Original notice 6924530](https://www.iitk.ac.in/data/tender/file/GeM-Bidding-8626545-24-11-25.pdf) · [Cancellation 6924530](https://www.iitk.ac.in/data/tender/file/GeM_Bid-Cancellation-6924530-27-11-25.pdf)
 
-## Run the model experiment
+## Run the model and typed decision experiments
 
-The default assessment is a deterministic baseline. To try OpenRouter, set OPENROUTER_API_KEY and OPENROUTER_MODEL in your shell and run:
+The default assessment is a deterministic baseline (`exact-fields`). Every model or decision-API nomination must pass exact-field validation and unique-match verification before the feed returns `spec_match`:
 
-    python3 -m engine assess fixtures/catalogue.json --model
+    # OpenRouter chat completions (OPENROUTER_API_KEY, OPENROUTER_MODEL)
+    python3 -m engine assess fixtures/catalogue.json --provider openrouter
 
-This opt-in path sends the item specification and supplied catalogue to the provider and may incur charges. Use the synthetic catalogue for the first run. Each model nomination must pass the same exact-field validation and unique-match check as the baseline. A model can abstain. The result addresses technical specification fit only. The provider test uses a mocked HTTP response. For assessments and CSV the default page contains up to 100 releases; use the last cursor with --after for subsequent pages.
+    # Google: Gemini Decision 1 via OpenRouter Decisions API (/api/v1/decisions)
+    python3 -m engine assess fixtures/catalogue.json --provider gemini-decision-1
 
-## Continue in OpenCode
+    # TypeSafe AI Jev Decision API (/v1/systemone with JEV_API_KEY, or OpenRouter typesafe/jev-1.13)
+    python3 -m engine assess fixtures/catalogue.json --provider jev
 
-Open this directory in OpenCode and give it this first task:
-
-> Read AGENTS.md and docs/NEXT.md. Run make test and make demo. Implement milestone 1 with the onboard-tender-source skill. Preserve the synthetic replay as a regression test.
-
-The four repository skills are in .opencode/skills/. Project instructions use AGENTS.md. [OpenCode skills](https://opencode.ai/docs/skills/) · [OpenCode project instructions](https://opencode.ai/docs/instructions/)
+    # Held-out evaluation harness
+    python3 -m engine evaluate fixtures/catalogue.json
 
 ## Project map
 
-engine/sources.py parses source bytes. engine/ledger.py owns release identity, transactions, and cursors. engine/assess.py owns the baseline and model verifier. engine/__main__.py supplies the CLI and local HTTP entry points. tests/ exercises the contracts. docs/ contains the original plan, vocabulary, decisions and next milestones. The pilot ledger uses SQLite for zero-setup development. PostgreSQL, object storage, source rights, authenticated partner delivery and live polling belong to the commercial rollout.
+`engine/portals.py` owns the portal family registry, source rights grants, request budgets, and Firecrawl challenger helpers. `engine/sources.py` parses CSV, GeM PDFs, GePNIC tables, OpenXML `.xlsx` BOQs, OCDS JSON, Firecrawl envelopes, and paid feeds offline. `engine/ledger.py` owns `(origin, publisher_id, source_event_id)` release identity, BOQ line diffs, snapshots, rights withdrawal, signed webhooks, and direct-vs-paid source comparisons. `engine/assess.py` owns the deterministic baseline, OpenRouter / Gemini Decision 1 / Jev decision providers, eligibility citations, and evaluation harness. `engine/__main__.py` supplies the CLI and local HTTP entry points. `tests/test_engine.py` exercises all contracts offline.

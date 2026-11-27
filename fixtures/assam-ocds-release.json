@@ -1,0 +1,28 @@
+{
+  "origin": "assam-ocds",
+  "ocid": "ocds-assam-2026-PWD-0042",
+  "id": "rel-2026-11-05-01",
+  "date": "2026-11-05T09:00:00+05:30",
+  "tag": ["tender"],
+  "buyer": {
+    "name": "Public Works Roads Department, Assam"
+  },
+  "tender": {
+    "id": "PWD-2026-0042",
+    "status": "active",
+    "eligibilityCriteria": "OEM authorization certificate and 3 years past experience required",
+    "tenderPeriod": {
+      "endDate": "2026-11-25T17:00:00+05:30"
+    },
+    "items": [
+      {
+        "id": "BOQ-1",
+        "description": "breaker",
+        "quantity": 24,
+        "unit": {"name": "nos"},
+        "poles": 4,
+        "amps": 63
+      }
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+Origin: cppp-eprocure
+Tender ID: 2026_CPWD_810001_1
+Event ID: 2026-11-10T14:30:00+05:30
+Organisation Chain: Central Public Works Department||Electrical Division
+Bid Submission End Date: 2026-11-22T18:00:00+05:30
+EMD Amount: 50000
+Item: breaker
+Quantity: 48
+Poles: 4
+Amps: 100
+OEM Authorization Required: Yes
+Status: active
