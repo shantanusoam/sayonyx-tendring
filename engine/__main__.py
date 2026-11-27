@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .assess import assess, model_choice
 from .ledger import connect, ingest, feed
-from .sources import parse_extension
+from .sources import parse_extension, parse_notice
 
 
 def serve(db, port):
@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--db", default=".local/tenders.sqlite")
     commands = parser.add_subparsers(dest="cmd", required=True)
     commands.add_parser("ingest").add_argument("file", nargs="+", type=Path)
+    commands.add_parser("notice").add_argument("text", type=Path)
     commands.add_parser("extension").add_argument("text", type=Path)
     out = commands.add_parser("changes")
     out.add_argument("--after", type=int, default=0)
@@ -51,6 +52,9 @@ def main():
     match.add_argument("--after", type=int, default=0)
     commands.add_parser("serve").add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
+    if args.cmd == "notice":
+        print(json.dumps(parse_notice(args.text.read_text()), indent=2))
+        return
     if args.cmd == "extension":
         print(json.dumps(parse_extension(args.text.read_text()), indent=2))
         return
@@ -74,7 +78,7 @@ def main():
                 for e in page["events"]:
                     def safe(value):
                         return "'" + value if isinstance(value,str) and value.lstrip().startswith(("=","+","-","@")) else value
-                    writer.writerow([e["cursor"], *(safe(e["facts"][k]) for k in
+                    writer.writerow([e["cursor"], *(safe(e["facts"].get(k, "")) for k in
                                      ("tender","revision","deadline","quantity","item","poles","amps")), e["evidence"]["sha256"]])
             else:
                 print(json.dumps(page, indent=2))

@@ -16,7 +16,7 @@ The first synthetic CSV asks for 24 four-pole 63 A breakers. Its amendment reque
 
 ## Run the official evidence check
 
-Run make official with curl and Poppler's pdftotext installed. It downloads one historical IIT Kanpur-hosted GeM extension, extracts the first-page event and removes temporary files. The verified bid is GEM/2025/B/6703910; the reported new deadline is 6 October 2025 at 18:00, interpreted in Asia/Kolkata. The small fixture is a transcription of two factual fields. This source probe is separate from the synthetic release ledger. The PDF does not establish an earlier deadline or publish a catalogue. [Source PDF](https://www.iitk.ac.in/data/tender/file/extend-GeM-Bid-Finalization-6703910-30-09-25.pdf)
+Run make official with curl and Poppler's pdftotext installed. It downloads one historical IIT Kanpur-hosted GeM notice and its matching extension, ingests and replays both through a temporary ledger, and removes temporary files. The verified bid is GEM/2025/B/6703910; the initial deadline of 29 September 2025 at 18:00 is extended to 6 October 2025 at 18:00, interpreted in Asia/Kolkata. The offline fixtures (`fixtures/notice-excerpt.txt` and `fixtures/extension-excerpt.txt`) are factual transcriptions of the page-one headers; restricted source PDFs stay local and ephemeral. When the extension is ingested alone without the prior notice, the earlier deadline remains unknown (`null`). [Original notice PDF](https://www.iitk.ac.in/data/tender/file/GeM-Bidding-8374247-19-09-25.pdf) · [Extension PDF](https://www.iitk.ac.in/data/tender/file/extend-GeM-Bid-Finalization-6703910-30-09-25.pdf)
 
 ## Run the model experiment
 

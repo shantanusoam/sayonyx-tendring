@@ -21,10 +21,11 @@ def model_choice(spec, catalogue):
 
 
 def assess(event, catalogue, chooser=None):
-    spec = {k: event["facts"][k] for k in FIELDS}
-    exact = [r["sku"] for r in catalogue if all(r.get(k) == v for k, v in spec.items())]
-    suggestion = chooser(spec, catalogue) if chooser else (exact[0] if len(exact) == 1 else None)
-    verified = len(exact) == 1 and suggestion == exact[0]
+    spec = {k: event["facts"].get(k) for k in FIELDS}
+    complete = all(spec[k] is not None for k in FIELDS)
+    exact = [r["sku"] for r in catalogue if all(r.get(k) == v for k, v in spec.items())] if complete else []
+    suggestion = chooser(spec, catalogue) if (chooser and complete) else (exact[0] if len(exact) == 1 else None)
+    verified = complete and len(exact) == 1 and suggestion == exact[0]
     return {"status": "spec_match" if verified else "needs_review", "sku": suggestion if verified else None,
             "checked": spec, "evidence": event["evidence"], "revision": event["facts"]["revision"],
             "method": "verified-model-choice" if chooser else "exact-fields"}
