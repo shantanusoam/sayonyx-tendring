@@ -454,6 +454,39 @@ def parse_firecrawl_board(raw):
     }
 
 
+def parse_jina_reader_board(text):
+    """Parse an Agent-Reach Jina Reader (https://r.jina.ai/...) markdown capture from an institutional notice board."""
+    url_match = re.search(r"^URL Source:\s*(\S+)", text, re.MULTILINE)
+    source_url = url_match[1] if url_match else "https://r.jina.ai"
+    row_match = re.search(
+        r"^(Electrical Works|Civil work)\t([^\t]+)\t(\S+)\tRs\.\s*([\d,]+(?:\.\d+)?)/-\t(\d{2}-\d{2}-\d{4})(?:\s+(\d{1,2}:\d{2}\s*[AP]M))?",
+        text,
+        re.MULTILINE,
+    )
+    if not row_match:
+        raise ValueError("Missing recognizable tender row in Jina Reader markdown capture")
+    category, description, tender_no, est_cost, close_date, close_time = row_match.groups()
+    if close_time:
+        dt = datetime.strptime(f"{close_date} {close_time.strip()}", "%d-%m-%Y %I:%M %p").replace(tzinfo=IST)
+    else:
+        dt = datetime.strptime(f"{close_date} 17:00", "%d-%m-%Y %H:%M").replace(tzinfo=IST)
+    cost_inr = int(float(est_cost.replace(",", "")))
+    return {
+        "origin": "iitk-notice-board",
+        "publisher_id": tender_no,
+        "source_event_id": close_date,
+        "artifact_type": "text/markdown+jina",
+        "locator": f"jina:{source_url}#{tender_no}",
+        "facts": {
+            "tender": tender_no,
+            "category": category,
+            "description": description.strip(),
+            "estimated_cost_inr": cost_inr,
+            "deadline": dt.isoformat(),
+        },
+    }
+
+
 def parse_source(raw, artifact_type=None):
     """Parse raw source bytes into a normalized observation envelope across supported portal families."""
     if raw.startswith(b"PK\x03\x04"):
@@ -468,6 +501,8 @@ def parse_source(raw, artifact_type=None):
             return parse_firecrawl_board(raw)
         if "vendor_origin" in doc or "publisher_id" in doc:
             return parse_paid_feed(raw)
+    if "URL Source:" in text and "Markdown Content:" in text:
+        return parse_jina_reader_board(text)
     if "Bid Status: Cancelled" in text:
         data = parse_cancellation(text)
         return {

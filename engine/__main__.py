@@ -109,7 +109,8 @@ def main():
         catalogue = json.loads(args.catalogue.read_text())
         provider = args.provider or ("openrouter" if args.model else "baseline")
         chooser, method_name = get_chooser(provider)
-        print(json.dumps(evaluate_suite(catalogue, chooser=chooser, model_version=method_name), indent=2))
+        cost = 0.000014 if provider in ("jev", "gemini-decision-1") else (0.00005 if provider == "openrouter" else 0.0)
+        print(json.dumps(evaluate_suite(catalogue, chooser=chooser, model_version=method_name, cost_per_call=cost), indent=2))
         return
     with closing(connect(args.db)) as db:
         if args.cmd == "serve":

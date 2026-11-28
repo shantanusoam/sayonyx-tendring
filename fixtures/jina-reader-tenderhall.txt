@@ -1,0 +1,9 @@
+Title: Tender Notice
+
+URL Source: https://www.iitk.ac.in/iwd/tenderhall.htm
+
+Markdown Content:
+Tender Notice
+
+Tender Title	Description of Work	Tender No	Estimated Cost (INR)	Closing Date & Time (DD.MM.YYYY)	Opening Date & Time (DD.MM.YYYY)
+Electrical Works	Providing and making three phase power outlets for equipment at TA 211 DJAC.	85/EE/Elect/2026-27	Rs. 3,48,304.00/-	04-12-2026 3:30 PM	05-12-2026 4:00 PM

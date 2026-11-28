@@ -220,6 +220,17 @@ def check_budget(origin, requests_today):
     return {"origin": origin, "remaining_requests": limit - requests_today - 1, "budget": portal["budget"]}
 
 
+def jina_reader_scrape(url):
+    """Fetch a permitted notice board URL via Agent-Reach's zero-cost Jina Reader backend (https://r.jina.ai/URL)."""
+    request = Request(
+        f"https://r.jina.ai/{url}",
+        method="GET",
+        headers={"User-Agent": "agent-reach/1.0"},
+    )
+    with urlopen(request, timeout=45) as response:
+        return response.read().decode("utf-8")
+
+
 def firecrawl_scrape(url, formats=None):
     """Fetch a permitted notice board URL via Firecrawl /v1/scrape (kept outside pure parsers)."""
     payload = {
@@ -232,6 +243,7 @@ def firecrawl_scrape(url, formats=None):
         headers={
             "Authorization": "Bearer " + os.environ["FIRECRAWL_API_KEY"],
             "Content-Type": "application/json",
+            "User-Agent": "sayonyx-engine/1.0",
         },
         data=json.dumps(payload).encode("utf-8"),
     )
@@ -239,10 +251,13 @@ def firecrawl_scrape(url, formats=None):
         return json.load(response)
 
 
-def compare_crawl_modes(raw_trial, firecrawl_trial, expected_ids):
-    """Compare raw HTTP vs Firecrawl on identical notice-board pages; select simplest passing adapter."""
+def compare_crawl_modes(raw_trial, firecrawl_trial, expected_ids, jina_trial=None):
+    """Compare raw HTTP, Agent-Reach Jina Reader ($0), and Firecrawl on identical pages; select lowest-cost passing adapter."""
     expected = set(expected_ids)
-    modes = {"raw_http": raw_trial, "firecrawl": firecrawl_trial}
+    modes = {"raw_http": raw_trial}
+    if jina_trial is not None:
+        modes["jina_reader"] = jina_trial
+    modes["firecrawl"] = firecrawl_trial
     metrics = {}
     for name, trial in modes.items():
         found = set(trial.get("discovered_ids", []))
@@ -256,13 +271,13 @@ def compare_crawl_modes(raw_trial, firecrawl_trial, expected_ids):
             "corrupted_tables": corrupted,
             "latency_ms": trial.get("latency_ms", 0),
             "cost_usd": trial.get("cost_usd", 0.0),
+            "local_browser_ram_mb": trial.get("local_browser_ram_mb", 0),
             "passed": passed,
         }
-    if metrics["raw_http"]["passed"]:
-        selected = "raw_http"
-    elif metrics["firecrawl"]["passed"]:
-        selected = "firecrawl"
-    else:
-        selected = "needs_manual_adapter"
+    selected = "needs_manual_adapter"
+    for candidate in ("raw_http", "jina_reader", "firecrawl"):
+        if candidate in metrics and metrics[candidate]["passed"]:
+            selected = candidate
+            break
     return {"expected_count": len(expected), "modes": metrics, "selected_adapter": selected}
 

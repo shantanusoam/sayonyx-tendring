@@ -24,7 +24,7 @@ The engine normalizes observations under `(origin, publisher_id, source_event_id
 1. **GeM (`gem`)**: Original bid notices (`parse_notice`), deadline extensions (`parse_extension`), and bid cancellations (`parse_cancellation`) with page-one eligibility clause extraction.
 2. **NIC GePNIC / CPPP (`gepnic`)**: Central (`cppp-eprocure`), PSU (`bhel-gepnic`), and 30+ state eProcurement portals (`mahatenders-gepnic`, `up-etender-gepnic`, `gepnic-*`) plus OpenXML `.xlsx` BOQ workbooks (`parse_xlsx_boq`) with cell locators (`Sheet2!A3:F3`), macro rejection, and line-level diffs (`added`, `removed`, `modified`, `moved`, `duplicate_line_ids`).
 3. **Open Contracting Data Standard (`ocds`)**: OCDS release JSON feeds (`assam-ocds`) with item-level specifications and eligibility criteria.
-4. **Institutional Notice Boards (`notice-board`)**: Tabular HTML/text notice boards (`iitk-notice-board`) and captured **Firecrawl** (`/v1/scrape`) envelopes (`parse_firecrawl_board`) with raw-HTTP vs. Firecrawl challenger selection (`compare_crawl_modes`).
+4. **Institutional Notice Boards (`notice-board`)**: Tabular HTML/text notice boards (`iitk-notice-board`), zero-cost **Agent-Reach Jina Reader** (`https://r.jina.ai/URL`) markdown captures (`parse_jina_reader_board`), and paid **Firecrawl** (`/v1/scrape`) envelopes (`parse_firecrawl_board`) with 3-tier challenger selection (`raw_http` → `jina_reader` → `firecrawl` via `compare_crawl_modes`).
 5. **Paid Aggregator Feeds (`paid-feed`)**: Commercial feeds (`tender-impulse`) ingested with independent source lineage for direct-vs-paid recall, critical-change, and lag comparison (`python3 -m engine compare iitk-gem tender-impulse`).
 
 ## Run the official evidence check

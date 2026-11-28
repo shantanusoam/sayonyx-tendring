@@ -23,7 +23,7 @@ from engine.ledger import (
     revoke_source,
     snapshot,
 )
-from engine.portals import check_budget, compare_crawl_modes, firecrawl_scrape, get_portal
+from engine.portals import check_budget, compare_crawl_modes, firecrawl_scrape, get_portal, jina_reader_scrape
 from engine.sources import (
     build_xlsx_boq,
     parse_cancellation,
@@ -43,6 +43,7 @@ GEPNIC_CORRIGENDUM = (F / "gepnic-corrigendum.txt").read_bytes()
 OCDS_RELEASE = (F / "assam-ocds-release.json").read_bytes()
 NOTICE_BOARD = (F / "iitk-notice-board.txt").read_bytes()
 FIRECRAWL_BOARD = (F / "firecrawl-notice-board.json").read_bytes()
+JINA_BOARD = (F / "jina-reader-tenderhall.txt").read_bytes()
 PAID_SAMPLE = (F / "paid-feed-sample.json").read_bytes()
 CAT = json.loads((F / "catalogue.json").read_text())
 
@@ -385,3 +386,17 @@ class Pipeline(unittest.TestCase):
             expected_ids=["N1", "N2"],
         )
         self.assertEqual(raw_corrupted["selected_adapter"], "firecrawl")
+
+        jina_preferred = compare_crawl_modes(
+            {"discovered_ids": ["N1"], "missing_download_links": 1, "corrupted_tables": 1, "latency_ms": 120, "cost_usd": 0.0},
+            {"discovered_ids": ["N1", "N2"], "missing_download_links": 0, "corrupted_tables": 0, "latency_ms": 950, "cost_usd": 0.01},
+            expected_ids=["N1", "N2"],
+            jina_trial={"discovered_ids": ["N1", "N2"], "missing_download_links": 0, "corrupted_tables": 0, "latency_ms": 380, "cost_usd": 0.0, "local_browser_ram_mb": 0},
+        )
+        self.assertEqual(jina_preferred["selected_adapter"], "jina_reader")
+
+        ingest(self.db, JINA_BOARD)
+        jina_ev = [e for e in feed(self.db)["events"] if e["evidence"]["artifact_type"] == "text/markdown+jina"][0]
+        self.assertEqual(jina_ev["evidence"]["publisher_id"], "85/EE/Elect/2026-27")
+        self.assertEqual(jina_ev["facts"]["estimated_cost_inr"], 348304)
+        self.assertEqual(jina_ev["facts"]["deadline"], "2026-12-04T15:30:00+05:30")
