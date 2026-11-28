@@ -1,0 +1,55 @@
+{
+  "vendor_origin": "cppp-eprocure",
+  "publisher_id": "2025_CPWD_790000_1",
+  "source_event_id": "2025-07-15T15:00:00+05:30",
+  "deadline": "2025-07-15T18:00:00+05:30",
+  "status": "awarded",
+  "buyer": "Central Public Works Department",
+  "item": "breaker",
+  "quantity": 40,
+  "min_turnover_lakhs": 15,
+  "bidders": [
+    {
+      "seller_name": "Shreeji Electricals",
+      "offered_brand": "L&T",
+      "technical_status": "qualified",
+      "rank": "L1",
+      "quoted_unit_inr": 930.0,
+      "quoted_total_inr": 37200.0,
+      "mse_status": true,
+      "mii_class": "Class-I",
+      "awarded": true
+    },
+    {
+      "seller_name": "Voltamp Switchgear Pvt Ltd",
+      "offered_brand": "Schneider",
+      "technical_status": "qualified",
+      "rank": "L2",
+      "quoted_unit_inr": 945.0,
+      "quoted_total_inr": 37800.0,
+      "mse_status": false,
+      "mii_class": "Class-I",
+      "awarded": false
+    },
+    {
+      "seller_name": "PowerGrid Components",
+      "offered_brand": "Havells",
+      "technical_status": "disqualified",
+      "disqualification_reason": "Past 3 years PO proof of similar supply missing",
+      "mse_status": true,
+      "mii_class": "Class-II",
+      "awarded": false
+    },
+    {
+      "seller_name": "Global Computers",
+      "offered_brand": "Siemens",
+      "technical_status": "qualified",
+      "rank": "L3",
+      "quoted_unit_inr": 1000.0,
+      "quoted_total_inr": 40000.0,
+      "mse_status": false,
+      "mii_class": "Class-I",
+      "awarded": false
+    }
+  ]
+}

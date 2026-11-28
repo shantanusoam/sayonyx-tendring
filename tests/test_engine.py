@@ -565,3 +565,65 @@ class PartnerAndErp(unittest.TestCase):
         self.assertEqual(stored["opportunity_owner"], "sales@example.com")
         self.assertEqual(stored["sales_stage"], "Prospecting")
         self.assertEqual(stored["notes"], "ERP-owned note")
+
+
+class CompetitorAndPrediction(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.db = connect(Path(folder.name) / "ledger.sqlite")
+        self.addCleanup(self.db.close)
+
+    def test_historical_award_and_company_enrichment(self):
+        from engine.companies import competitor_intel, ingest_companies, list_companies
+        from engine.sources import parse_gem_award
+
+        award_text = (F / "gem-award-excerpt.txt").read_text()
+        parsed = parse_gem_award(award_text)
+        self.assertEqual(parsed["publisher_id"], "GEM/2025/B/6500001")
+        self.assertEqual(len(parsed["facts"]["bidders"]), 4)
+        self.assertEqual(parsed["facts"]["bidders"][0]["rank"], "L1")
+
+        ingest(self.db, award_text.encode())
+        ingest(self.db, (F / "gepnic-award.json").read_bytes())
+        company_result = ingest_companies(self.db, (F / "companies-gov-financials.json").read_bytes())
+        self.assertEqual(company_result["ingested_companies"], 5)
+
+        companies = list_companies(self.db)
+        self.assertGreaterEqual(len(companies), 5)
+        shreeji = [c for c in companies if c["legal_name"] == "Shreeji Electricals"][0]
+        self.assertEqual(shreeji["avg_annual_turnover_lakhs"], 450)
+        self.assertEqual(shreeji["msme_tier"], "Small")
+
+        intel = competitor_intel(self.db, item="breaker")
+        self.assertEqual(intel["historical_bids_analyzed"], 2)
+        self.assertEqual(len(intel["competitors"]), 5)
+        self.assertEqual(intel["competitors"][0]["l1_wins"], 1)
+        self.assertGreaterEqual(len(intel["common_disqualification_reasons"]), 2)
+
+    def test_predict_tender_competition(self):
+        from engine.companies import ingest_companies
+        from engine.predict import predict_tender_competition
+
+        ingest(self.db, ISSUE)
+        ingest(self.db, (F / "gem-award-excerpt.txt").read_bytes())
+        ingest(self.db, (F / "gepnic-award.json").read_bytes())
+        ingest_companies(self.db, (F / "companies-gov-financials.json").read_bytes())
+
+        result = predict_tender_competition(self.db, "DEMO-001")
+        self.assertEqual(result["target_tender"]["publisher_id"], "DEMO-001")
+        self.assertEqual(result["target_tender"]["quantity"], 24)
+        self.assertEqual(result["historical_bids_analyzed"], 2)
+        self.assertGreaterEqual(len(result["predicted_applicants"]), 4)
+        top_applicant = result["predicted_applicants"][0]
+        self.assertGreater(top_applicant["p_apply"], 0)
+        self.assertGreater(top_applicant["technical_qualification_probability"], 0)
+        self.assertIn("avg_annual_turnover", top_applicant["financials_lakhs"])
+
+        price = result["price_prediction"]
+        self.assertGreater(price["predicted_l1_unit_inr"], 0)
+        self.assertAlmostEqual(price["projected_l1_total_inr"], price["predicted_l1_unit_inr"] * 24)
+        self.assertAlmostEqual(price["mse_l1_plus_15_ceiling_unit_inr"], price["predicted_l1_unit_inr"] * 1.15, places=2)
+        self.assertAlmostEqual(price["mii_l1_plus_20_ceiling_unit_inr"], price["predicted_l1_unit_inr"] * 1.20, places=2)
+        self.assertIsNotNone(price["recommended_winning_unit_quote_inr"])
+        self.assertTrue(len(result["preparation_playbook"]["technical_document_checklist"]) > 0)

@@ -152,6 +152,61 @@ def parse_gepnic(text):
     }
 
 
+def parse_gem_award(text):
+    """Parse a GeM Bid Finalization Technical Evaluation + Financial Evaluation / Award capture."""
+    page = text.split("\f")[0]
+    fields = {}
+    for line in page.splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            fields[k.strip()] = v.strip()
+    tender = fields.get("Bid Number") or fields.get("tender")
+    if not tender:
+        raise ValueError("Missing Bid Number in award document")
+    quantity = int(fields.get("Quantity", 1))
+    item = fields.get("Item", "Unknown")
+    bidders = []
+    for line in text.splitlines():
+        if line.strip().startswith("BIDDER|"):
+            parts = [p.strip() for p in line.split("|")]
+            if len(parts) < 11:
+                continue
+            _, name, brand, status, reason, rank, unit_price, total_price, mse, mii, awarded = parts[:11]
+            bidders.append({
+                "seller_name": name,
+                "offered_brand": brand,
+                "technical_status": status,
+                "disqualification_reason": None if reason in ("-", "") else reason,
+                "rank": None if rank in ("-", "") else rank,
+                "quoted_unit_inr": None if unit_price in ("-", "") else float(unit_price),
+                "quoted_total_inr": None if total_price in ("-", "") else float(total_price),
+                "mse_status": mse.lower() in ("yes", "true", "1"),
+                "mii_class": None if mii in ("-", "") else mii,
+                "awarded": awarded.lower() in ("yes", "true", "1"),
+            })
+    if not bidders:
+        raise ValueError("No BIDDER rows found in GeM award document")
+    facts = {
+        "tender": tender,
+        "item": item,
+        "quantity": quantity,
+        "status": "awarded" if any(b["awarded"] for b in bidders) else "evaluated",
+        "buyer": fields.get("Buyer", fields.get("Organisation", "GeM Buyer")),
+        "deadline": fields.get("Bid End Date", "2026-01-01T18:00:00+05:30"),
+        "bidders": bidders,
+    }
+    if "Min Turnover Lakhs" in fields:
+        facts["min_turnover_lakhs"] = float(fields["Min Turnover Lakhs"])
+    return {
+        "origin": fields.get("Origin", "iitk-gem"),
+        "publisher_id": tender,
+        "source_event_id": fields.get("Event ID", f"award:{tender}"),
+        "artifact_type": "text/plain",
+        "locator": "page 1: TECHNICAL & FINANCIAL EVALUATION",
+        "facts": facts,
+    }
+
+
 def parse_notice_board(text):
     """Parse an institutional notice-board row or record."""
     fields = {}
@@ -258,6 +313,10 @@ def parse_paid_feed(raw):
             facts[k] = doc[k]
     if "lines" in doc:
         facts["lines"] = doc["lines"]
+    if "bidders" in doc:
+        facts["bidders"] = doc["bidders"]
+    if "min_turnover_lakhs" in doc:
+        facts["min_turnover_lakhs"] = doc["min_turnover_lakhs"]
     if "eligibility_clauses" in doc:
         facts["eligibility_clauses"] = doc["eligibility_clauses"]
     return {
@@ -536,6 +595,8 @@ def parse_source(raw, artifact_type=None):
             "locator": data["locator"],
             "facts": facts,
         }
+    if "BIDDER|" in text:
+        return parse_gem_award(text)
     if "Tender ID:" in text or "Bid Submission End Date:" in text:
         return parse_gepnic(text)
     if "Enquiry No:" in text and "Closing Date:" in text:

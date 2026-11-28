@@ -1,0 +1,11 @@
+Bid Number: GEM/2025/B/6500001
+Buyer: Indian Institute Of Technology Kanpur
+Item: breaker
+Quantity: 20
+Min Turnover Lakhs: 10
+Event ID: award-2025-08-20
+Bid End Date: 2025-08-20T18:00:00+05:30
+BIDDER|Voltamp Switchgear Pvt Ltd|Schneider|qualified|-|L1|950.00|19000.00|No|Class-I|Yes
+BIDDER|Shreeji Electricals|L&T|qualified|-|L2|980.00|19600.00|Yes|Class-I|No
+BIDDER|Crown Power Systems|ABB|disqualified|OEM Authorization Certificate not uploaded|-|-|-|-|Class-II|No
+BIDDER|PowerGrid Components|Havells|qualified|-|L3|1020.00|20400.00|Yes|Class-II|No

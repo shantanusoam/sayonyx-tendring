@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .assess import assess, evaluate_suite, extract_notice_fields, get_chooser
+from .companies import competitor_intel, enrich_company_online, ingest_companies, list_companies
 from .erp import ErpNextConnector
 from .ledger import (
     assess_tenant,
@@ -27,6 +28,7 @@ from .ledger import (
     tenant_feed,
 )
 from .portals import DEFAULT_PORTALS, PORTAL_FAMILIES
+from .predict import predict_tender_competition
 from .sources import parse_cancellation, parse_extension, parse_notice
 
 
@@ -70,6 +72,30 @@ def make_handler(db, require_auth=False):
             if url.path == "/v1/portals":
                 self._send_json({"families": PORTAL_FAMILIES, "portals": DEFAULT_PORTALS})
                 return
+            if url.path == "/v1/companies":
+                self._send_json({"companies": list_companies(db)})
+                return
+            if url.path == "/v1/competitors":
+                q = parse_qs(url.query)
+                result = competitor_intel(db, item=q.get("item", [None])[0], buyer=q.get("buyer", [None])[0], origins=origins)
+                self._send_json(result)
+                return
+            if url.path.startswith("/v1/tenders/") and url.path.endswith("/predict"):
+                tail = unquote(url.path[len("/v1/tenders/"):-len("/predict")])
+                q = parse_qs(url.query)
+                tenant = q.get("tenant", [None])[0]
+                provider = q.get("provider", [None])[0]
+                try:
+                    if scope and tenant:
+                        trow = db.execute("SELECT partner_id FROM tenants WHERE tenant_id=?", (tenant,)).fetchone()
+                        if not trow or trow["partner_id"] != scope["partner_id"]:
+                            raise PermissionError("Tenant belongs to a different partner")
+                    result = predict_tender_competition(db, tail, tenant_id=tenant, provider=provider)
+                except (KeyError, PermissionError) as error:
+                    self._send_json({"error": str(error)}, status=404)
+                    return
+                self._send_json(result)
+                return
             if url.path == "/v1/assessments":
                 q = parse_qs(url.query)
                 tenant_id = q.get("tenant", [""])[0]
@@ -103,8 +129,9 @@ def make_handler(db, require_auth=False):
     return Handler
 
 
-def serve(db, port, require_auth=False):
-    with HTTPServer(("127.0.0.1", port), make_handler(db, require_auth=require_auth)) as server:
+def serve(db, port, require_auth=False, host="127.0.0.1"):
+    """Serve the reader. The default stays loopback-only; a container passes an explicit bind address."""
+    with HTTPServer((host, port), make_handler(db, require_auth=require_auth)) as server:
         server.serve_forever()
 
 
@@ -142,6 +169,17 @@ def main():
     poll_cmd = commands.add_parser("poll-once")
     poll_cmd.add_argument("origin")
     poll_cmd.add_argument("file", type=Path)
+    comp_ingest_cmd = commands.add_parser("company-ingest")
+    comp_ingest_cmd.add_argument("file", type=Path)
+    commands.add_parser("companies")
+    commands.add_parser("company-enrich").add_argument("name_or_url")
+    comp_cmd = commands.add_parser("competitors")
+    comp_cmd.add_argument("--item")
+    comp_cmd.add_argument("--buyer")
+    predict_cmd = commands.add_parser("predict")
+    predict_cmd.add_argument("publisher_id")
+    predict_cmd.add_argument("--tenant")
+    predict_cmd.add_argument("--provider", choices=["jev"], default=None)
     erp_cmd = commands.add_parser("erp-sync")
     erp_cmd.add_argument("tenant_id")
     erp_cmd.add_argument("--base-url", required=True)
@@ -163,6 +201,7 @@ def main():
     serve_cmd = commands.add_parser("serve")
     serve_cmd.add_argument("--port", type=int, default=8765)
     serve_cmd.add_argument("--require-auth", action="store_true")
+    serve_cmd.add_argument("--host", default="127.0.0.1", help="Bind address. Use 0.0.0.0 only behind a trusted proxy.")
     args = parser.parse_args()
     if args.cmd == "notice":
         print(json.dumps(parse_notice(args.text.read_text()), indent=2))
@@ -188,7 +227,7 @@ def main():
         return
     with closing(connect(args.db)) as db:
         if args.cmd == "serve":
-            serve(db, args.port, require_auth=args.require_auth)
+            serve(db, args.port, require_auth=args.require_auth, host=args.host)
         elif args.cmd == "ingest":
             for file in args.file:
                 print(ingest(db, file.read_bytes()))
@@ -211,6 +250,18 @@ def main():
         elif args.cmd == "poll-once":
             path = args.file
             print(json.dumps(poll_source(db, args.origin, lambda: path.read_bytes()), indent=2))
+        elif args.cmd == "company-ingest":
+            print(json.dumps(ingest_companies(db, args.file.read_bytes()), indent=2))
+        elif args.cmd == "companies":
+            print(json.dumps({"companies": list_companies(db)}, indent=2))
+        elif args.cmd == "company-enrich":
+            profile = enrich_company_online(args.name_or_url)
+            print(json.dumps(ingest_companies(db, [profile]), indent=2))
+            print(json.dumps(profile, indent=2))
+        elif args.cmd == "competitors":
+            print(json.dumps(competitor_intel(db, item=args.item, buyer=args.buyer), indent=2))
+        elif args.cmd == "predict":
+            print(json.dumps(predict_tender_competition(db, args.publisher_id, tenant_id=args.tenant, provider=args.provider), indent=2))
         elif args.cmd == "erp-sync":
             client = ErpNextConnector(args.base_url, args.token)
             page = tenant_feed(db, args.tenant_id, after=args.after)

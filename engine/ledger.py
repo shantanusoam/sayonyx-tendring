@@ -239,6 +239,12 @@ def ingest(db, payload, artifact_type=None):
             "INSERT INTO releases(origin,publisher_id,source_event_id,tender,revision,digest,artifact_type,locator,facts,changes) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (*key, obs["publisher_id"], revision, digest, obs["artifact_type"], obs["locator"], json.dumps(facts), json.dumps(changes)),
         )
+        new_event = {
+            "facts": facts,
+            "evidence": {"origin": obs["origin"], "publisher_id": obs["publisher_id"]},
+        }
+        from .companies import sync_company_presence
+        sync_company_presence(db, new_event)
         return result.lastrowid
 
 
