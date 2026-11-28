@@ -627,3 +627,44 @@ class CompetitorAndPrediction(unittest.TestCase):
         self.assertAlmostEqual(price["mii_l1_plus_20_ceiling_unit_inr"], price["predicted_l1_unit_inr"] * 1.20, places=2)
         self.assertIsNotNone(price["recommended_winning_unit_quote_inr"])
         self.assertTrue(len(result["preparation_playbook"]["technical_document_checklist"]) > 0)
+
+
+class ProductDiscovery(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.db = connect(Path(folder.name) / "ledger.sqlite")
+        self.addCleanup(self.db.close)
+
+    def test_csv_product_upload_and_tender_discovery(self):
+        from engine.discovery import run_product_pipeline
+
+        ingest(self.db, ISSUE)
+        ingest(self.db, UPDATE)
+        ingest(self.db, (F / "gem-award-excerpt.txt").read_bytes())
+        ingest(self.db, (F / "gepnic-award.json").read_bytes())
+        from engine.companies import ingest_companies
+        ingest_companies(self.db, (F / "companies-gov-financials.json").read_bytes())
+
+        raw = (F / "products-upload.csv").read_bytes()
+        result = run_product_pipeline(self.db, "test-supplier", "test-partner", raw, use_ai=False)
+        self.assertEqual(result["products_uploaded"], 10)
+        self.assertEqual(result["products_normalized"], 10)
+        self.assertGreater(result["tenders_matched"], 0)
+        self.assertIn("DEMO-001", [m["tender"] for m in result["matches"]])
+        self.assertIn("GRASP-4P63", [m["product_sku"] for m in result["matches"]])
+
+    def test_xlsx_product_upload(self):
+        from engine.discovery import _xlsx_to_products
+        from engine.sources import build_xlsx_boq
+
+        raw = build_xlsx_boq(
+            tender="TEST-BOQ",
+            revision=1,
+            deadline="2026-12-10T18:00:00+05:30",
+            lines=[{"row": 3, "line_id": "L1", "item": "breaker", "quantity": 24, "unit": "nos", "poles": 4, "amps": 63}],
+        )
+        products = _xlsx_to_products(raw)
+        self.assertGreater(len(products), 0)
+        items = [p["item"] for p in products]
+        self.assertIn("breaker", items)
