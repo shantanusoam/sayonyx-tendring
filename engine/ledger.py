@@ -1,14 +1,16 @@
-"""Local reference ledger. Release, artifact, rights grants, snapshots, webhooks, and source comparisons."""
+"""Local reference ledger. Release, artifact, rights grants, partners, tenants, snapshots, webhooks, and budgets."""
 from datetime import datetime
 import hashlib
 import hmac
 import json
+import secrets
 import sqlite3
 from pathlib import Path
 
 from .portals import DEFAULT_PORTALS, get_portal
 from .sources import parse_source
 
+IST_OFFSET = "+05:30"
 META_FIELDS = ("tender", "revision", "dated", "modified", "published_at", "observed_at")
 
 SCHEMA = """
@@ -39,6 +41,43 @@ CREATE TABLE IF NOT EXISTS releases (
     changes TEXT NOT NULL,
     UNIQUE(origin, publisher_id, source_event_id),
     UNIQUE(origin, publisher_id, revision)
+);
+CREATE TABLE IF NOT EXISTS partners (
+    partner_id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    origins TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tenants (
+    tenant_id TEXT PRIMARY KEY,
+    partner_id TEXT NOT NULL REFERENCES partners(partner_id),
+    catalogue_version INTEGER NOT NULL,
+    catalogue TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tenant_assessments (
+    tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id),
+    cursor INTEGER NOT NULL REFERENCES releases(cursor),
+    origin TEXT NOT NULL,
+    publisher_id TEXT NOT NULL,
+    release_version INTEGER NOT NULL,
+    catalogue_version INTEGER NOT NULL,
+    assessment TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, origin, publisher_id, release_version, catalogue_version)
+);
+CREATE TABLE IF NOT EXISTS budget_usage (
+    origin TEXT NOT NULL,
+    day TEXT NOT NULL,
+    requests INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (origin, day)
+);
+CREATE TABLE IF NOT EXISTS poll_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    origin TEXT NOT NULL,
+    published_at TEXT,
+    observed_at TEXT NOT NULL,
+    released_cursor INTEGER,
+    latency_seconds REAL,
+    status TEXT NOT NULL
 );
 """
 
@@ -220,29 +259,24 @@ def _row_to_event(r):
     }
 
 
-def feed(db, after=0, limit=100, include_unentitled=False):
+def feed(db, after=0, limit=100, include_unentitled=False, origins=None):
     if after < 0 or not 1 <= limit <= 500:
         raise ValueError("Expected a nonnegative cursor and limit 1..500")
-    if include_unentitled:
-        rows = db.execute(
-            "SELECT * FROM releases WHERE cursor>? ORDER BY cursor LIMIT ?",
-            (after, limit),
-        ).fetchall()
-    else:
-        rows = db.execute(
-            """
-            SELECT r.* FROM releases r
-            JOIN source_grants g ON g.origin = r.origin
-            WHERE r.cursor > ? AND g.api_display = 1
-            ORDER BY r.cursor LIMIT ?
-            """,
-            (after, limit),
-        ).fetchall()
+    rows = db.execute("SELECT * FROM releases WHERE cursor>? ORDER BY cursor LIMIT 500", (after,)).fetchall()
     events = [_row_to_event(r) for r in rows]
+    if not include_unentitled:
+        allowed = {
+            row["origin"]
+            for row in db.execute("SELECT origin FROM source_grants WHERE api_display=1").fetchall()
+        }
+        events = [e for e in events if e["evidence"]["origin"] in allowed]
+    if origins is not None:
+        events = [e for e in events if e["evidence"]["origin"] in set(origins)]
+    events = events[:limit]
     return {"schema_version": 1, "events": events, "next_cursor": events[-1]["cursor"] if events else after}
 
 
-def snapshot(db):
+def snapshot(db, origins=None):
     """Return latest entitled release per (origin, publisher_id) process and a consistent high-water cursor."""
     max_row = db.execute("SELECT COALESCE(MAX(cursor), 0) AS hwm FROM releases").fetchone()
     high_water = max_row["hwm"] if max_row else 0
@@ -259,6 +293,8 @@ def snapshot(db):
         """,
         (high_water,),
     ).fetchall()
+    if origins is not None:
+        rows = [r for r in rows if r["origin"] in set(origins)]
     return {
         "schema_version": 1,
         "high_water_cursor": high_water,
@@ -266,29 +302,22 @@ def snapshot(db):
     }
 
 
-def get_tender(db, publisher_id, version=None):
+def get_tender(db, publisher_id, version=None, origins=None):
     """Return the latest entitled release for a publisher_id, or a specific historical revision."""
+    params = [publisher_id]
+    sql = "SELECT * FROM releases WHERE publisher_id=?"
     if version is not None:
-        row = db.execute(
-            """
-            SELECT r.* FROM releases r
-            JOIN source_grants g ON g.origin = r.origin
-            WHERE r.publisher_id = ? AND r.revision = ? AND g.api_display = 1
-            ORDER BY r.cursor DESC LIMIT 1
-            """,
-            (publisher_id, int(version)),
-        ).fetchone()
-    else:
-        row = db.execute(
-            """
-            SELECT r.* FROM releases r
-            JOIN source_grants g ON g.origin = r.origin
-            WHERE r.publisher_id = ? AND g.api_display = 1
-            ORDER BY r.cursor DESC LIMIT 1
-            """,
-            (publisher_id,),
-        ).fetchone()
+        sql += " AND revision=?"
+        params.append(int(version))
+    sql += " ORDER BY cursor DESC LIMIT 1"
+    row = db.execute(sql, params).fetchone()
     if not row:
+        raise KeyError(f"No entitled release found for {publisher_id}")
+    if origins is not None and row["origin"] not in set(origins):
+        raise KeyError(f"No entitled release found for {publisher_id}")
+    if not origins and not db.execute(
+        "SELECT 1 FROM source_grants WHERE origin=? AND api_display=1", (row["origin"],)
+    ).fetchone():
         raise KeyError(f"No entitled release found for {publisher_id}")
     return _row_to_event(row)
 
@@ -430,3 +459,154 @@ def compare_sources(db, direct_origin, paid_origin, manifest=None):
             paid_origin: {"api_display": bool(paid_grant["api_display"]), "license": paid_grant["license"]},
         },
     }
+
+
+def create_partner(db, partner_id, origins, token=None):
+    """Create an API partner with granted origins and a Bearer token hashed in SQLite."""
+    for origin in origins:
+        get_portal(origin)
+    plaintext = token or secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(plaintext.encode()).hexdigest()
+    created_at = datetime.now().astimezone().isoformat()
+    with db:
+        db.execute(
+            "INSERT INTO partners(partner_id,token_hash,origins,created_at) VALUES (?,?,?,?)",
+            (partner_id, token_hash, json.dumps(list(origins)), created_at),
+        )
+    return {"partner_id": partner_id, "token": plaintext, "origins": list(origins)}
+
+
+def authenticate_partner(db, auth_header):
+    """Resolve and authorize a Bearer token, returning the partner scope."""
+    if not auth_header or not auth_header.startswith("Bearer "):
+        raise PermissionError("Missing or invalid Authorization Bearer token")
+    token_hash = hashlib.sha256(auth_header[len("Bearer "):].encode()).hexdigest()
+    row = db.execute("SELECT * FROM partners WHERE token_hash=?", (token_hash,)).fetchone()
+    if not row:
+        raise PermissionError("Invalid partner API token")
+    return {"partner_id": row["partner_id"], "origins": json.loads(row["origins"])}
+
+
+def register_tenant(db, tenant_id, partner_id, catalogue, catalogue_version=1):
+    """Register an isolated supplier tenant with its catalogue under a partner scope."""
+    if not db.execute("SELECT 1 FROM partners WHERE partner_id=?", (partner_id,)).fetchone():
+        raise KeyError(f"Unknown partner_id: {partner_id}")
+    with db:
+        db.execute(
+            "INSERT OR REPLACE INTO tenants(tenant_id,partner_id,catalogue_version,catalogue) VALUES (?,?,?,?)",
+            (tenant_id, partner_id, catalogue_version, json.dumps(catalogue)),
+        )
+    return {"tenant_id": tenant_id, "partner_id": partner_id, "catalogue_version": catalogue_version}
+
+
+def get_tenant(db, tenant_id, partner_scope=None):
+    row = db.execute("SELECT * FROM tenants WHERE tenant_id=?", (tenant_id,)).fetchone()
+    if not row:
+        raise KeyError(f"Unknown tenant_id: {tenant_id}")
+    if partner_scope is not None and row["partner_id"] != partner_scope["partner_id"]:
+        raise PermissionError("Tenant belongs to a different partner")
+    return {
+        "tenant_id": row["tenant_id"],
+        "partner_id": row["partner_id"],
+        "catalogue_version": row["catalogue_version"],
+        "catalogue": json.loads(row["catalogue"]),
+    }
+
+
+def assess_tenant(db, tenant_id, after=0, chooser=None, method_name=None):
+    """Compute and persist isolated supplier assessments for all entitled events after a cursor."""
+    from .assess import assess
+
+    tenant = get_tenant(db, tenant_id)
+    partner = db.execute("SELECT * FROM partners WHERE partner_id=?", (tenant["partner_id"],)).fetchone()
+    origins = json.loads(partner["origins"])
+    page = feed(db, after=after, limit=500, origins=origins)
+    results = []
+    with db:
+        for event in page["events"]:
+            facts = event["facts"]
+            ev = event["evidence"]
+            result = assess(event, tenant["catalogue"], chooser=chooser, method_name=method_name)
+            record = {"tenant_id": tenant_id, "cursor": event["cursor"], "tender": facts["tender"], **result}
+            db.execute(
+                """
+                INSERT OR REPLACE INTO tenant_assessments(
+                    tenant_id, cursor, origin, publisher_id, release_version, catalogue_version, assessment
+                ) VALUES (?,?,?,?,?,?,?)
+                """,
+                (
+                    tenant_id,
+                    event["cursor"],
+                    ev["origin"],
+                    ev["publisher_id"],
+                    facts["revision"],
+                    tenant["catalogue_version"],
+                    json.dumps(record),
+                ),
+            )
+            results.append(record)
+    return results
+
+
+def tenant_feed(db, tenant_id, after=0, limit=100):
+    """Return stored isolated tenant assessments in commit order."""
+    get_tenant(db, tenant_id)
+    rows = db.execute(
+        "SELECT cursor, assessment FROM tenant_assessments WHERE tenant_id=? AND cursor>? ORDER BY cursor LIMIT ?",
+        (tenant_id, after, limit),
+    ).fetchall()
+    events = [json.loads(r["assessment"]) for r in rows]
+    return {"tenant_id": tenant_id, "events": events, "next_cursor": events[-1]["cursor"] if events else after}
+
+
+def consume_budget(db, origin, now=None):
+    """Enforce source capture rights, working-days-only rules, and daily request budgets atomically."""
+    from datetime import timezone, timedelta
+
+    grant = _ensure_grant(db, origin)
+    if not grant["capture"]:
+        raise PermissionError(f"Source {origin} is not permitted for capture")
+    portal = get_portal(origin)
+    now = now or datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    if portal["budget"].get("working_days_only") and now.weekday() >= 5:
+        raise ValueError(f"Source {origin} is restricted to working days")
+    day = now.date().isoformat()
+    limit = portal["budget"]["max_requests_per_day"]
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT requests FROM budget_usage WHERE origin=? AND day=?", (origin, day)
+        ).fetchone()
+        used = row["requests"] if row else 0
+        if used >= limit:
+            raise ValueError(f"Request budget exhausted for {origin} ({used}/{limit})")
+        db.execute(
+            "INSERT INTO budget_usage(origin,day,requests) VALUES (?,?,1) "
+            "ON CONFLICT(origin,day) DO UPDATE SET requests=requests+1",
+            (origin, day),
+        )
+    return {"origin": origin, "used_today": used + 1, "limit": limit}
+
+
+def poll_source(db, origin, fetcher):
+    """Run one budgeted capture: fetch bytes, ingest idempotently, and log publication-to-release latency."""
+    consume_budget(db, origin)
+    observed_at = datetime.now().astimezone().isoformat()
+    payload = fetcher()
+    cursor = ingest(db, payload)
+    events = [e for e in feed(db, include_unentitled=True, limit=500)["events"] if e["cursor"] == cursor]
+    published_at = events[0]["facts"].get("published_at") if events else None
+    latency = None
+    if published_at:
+        latency = (datetime.fromisoformat(observed_at) - datetime.fromisoformat(published_at)).total_seconds()
+    with db:
+        db.execute(
+            "INSERT INTO poll_log(origin,published_at,observed_at,released_cursor,latency_seconds,status) VALUES (?,?,?,?,?,?)",
+            (origin, published_at, observed_at, cursor, latency, "ok"),
+        )
+    return {"origin": origin, "cursor": cursor, "observed_at": observed_at, "latency_seconds": latency}
+
+
+def poll_status(db):
+    rows = db.execute("SELECT * FROM poll_log ORDER BY id DESC LIMIT 20").fetchall()
+    return [dict(r) for r in rows]

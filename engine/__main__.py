@@ -8,13 +8,29 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from .assess import assess, evaluate_suite, get_chooser
-from .ledger import compare_sources, connect, feed, get_tender, ingest, revoke_source, snapshot
+from .assess import assess, evaluate_suite, extract_notice_fields, get_chooser
+from .erp import ErpNextConnector
+from .ledger import (
+    assess_tenant,
+    authenticate_partner,
+    compare_sources,
+    connect,
+    create_partner,
+    feed,
+    get_tender,
+    ingest,
+    poll_source,
+    poll_status,
+    register_tenant,
+    revoke_source,
+    snapshot,
+    tenant_feed,
+)
 from .portals import DEFAULT_PORTALS, PORTAL_FAMILIES
 from .sources import parse_cancellation, parse_extension, parse_notice
 
 
-def make_handler(db):
+def make_handler(db, require_auth=False):
     class Handler(BaseHTTPRequestHandler):
         def _send_json(self, result, status=200):
             payload = json.dumps(result).encode()
@@ -26,29 +42,57 @@ def make_handler(db):
 
         def do_GET(self):
             url = urlsplit(self.path)
+            auth_header = self.headers.get("Authorization")
+            try:
+                scope = authenticate_partner(db, auth_header) if (require_auth or auth_header) else None
+            except PermissionError as error:
+                self._send_json({"error": str(error)}, status=401)
+                return
+            origins = scope["origins"] if scope else None
+
             if url.path == "/v1/changes":
                 try:
                     q = parse_qs(url.query)
-                    result = feed(db, int(q.get("after", ["0"])[0]), int(q.get("limit", ["100"])[0]))
+                    result = feed(
+                        db,
+                        int(q.get("after", ["0"])[0]),
+                        int(q.get("limit", ["100"])[0]),
+                        origins=origins,
+                    )
                 except ValueError as error:
                     self.send_error(400, str(error))
                     return
                 self._send_json(result)
                 return
             if url.path == "/v1/snapshot":
-                self._send_json(snapshot(db))
+                self._send_json(snapshot(db, origins=origins))
                 return
             if url.path == "/v1/portals":
                 self._send_json({"families": PORTAL_FAMILIES, "portals": DEFAULT_PORTALS})
+                return
+            if url.path == "/v1/assessments":
+                q = parse_qs(url.query)
+                tenant_id = q.get("tenant", [""])[0]
+                after = int(q.get("after", ["0"])[0])
+                try:
+                    if scope:
+                        tenant = db.execute("SELECT partner_id FROM tenants WHERE tenant_id=?", (tenant_id,)).fetchone()
+                        if not tenant or tenant["partner_id"] != scope["partner_id"]:
+                            raise PermissionError("Tenant not found or belongs to a different partner")
+                    result = tenant_feed(db, tenant_id, after=after)
+                except (PermissionError, KeyError) as error:
+                    self._send_json({"error": str(error)}, status=403)
+                    return
+                self._send_json(result)
                 return
             if url.path.startswith("/v1/tenders/"):
                 tail = unquote(url.path[len("/v1/tenders/"):])
                 try:
                     if "/releases/" in tail:
                         pub_id, ver = tail.rsplit("/releases/", 1)
-                        result = get_tender(db, pub_id, version=int(ver))
+                        result = get_tender(db, pub_id, version=int(ver), origins=origins)
                     else:
-                        result = get_tender(db, tail)
+                        result = get_tender(db, tail, origins=origins)
                 except (KeyError, ValueError) as error:
                     self.send_error(404, str(error))
                     return
@@ -59,8 +103,8 @@ def make_handler(db):
     return Handler
 
 
-def serve(db, port):
-    with HTTPServer(("127.0.0.1", port), make_handler(db)) as server:
+def serve(db, port, require_auth=False):
+    with HTTPServer(("127.0.0.1", port), make_handler(db, require_auth=require_auth)) as server:
         server.serve_forever()
 
 
@@ -72,12 +116,37 @@ def main():
     commands.add_parser("notice").add_argument("text", type=Path)
     commands.add_parser("extension").add_argument("text", type=Path)
     commands.add_parser("cancellation").add_argument("text", type=Path)
+    commands.add_parser("extract").add_argument("text", type=Path)
     commands.add_parser("snapshot")
     commands.add_parser("portals")
     commands.add_parser("revoke").add_argument("origin")
+    partner_cmd = commands.add_parser("partner-create")
+    partner_cmd.add_argument("partner_id")
+    partner_cmd.add_argument("origins", nargs="+")
+    tenant_cmd = commands.add_parser("tenant-register")
+    tenant_cmd.add_argument("tenant_id")
+    tenant_cmd.add_argument("partner_id")
+    tenant_cmd.add_argument("catalogue", type=Path)
+    tenant_cmd.add_argument("--version", type=int, default=1)
+    assess_tenant_cmd = commands.add_parser("tenant-assess")
+    assess_tenant_cmd.add_argument("tenant_id")
+    assess_tenant_cmd.add_argument("--provider", choices=["baseline", "openrouter", "gemini-decision-1", "jev"], default="baseline")
+    assess_tenant_cmd.add_argument("--after", type=int, default=0)
+    tenant_feed_cmd = commands.add_parser("tenant-feed")
+    tenant_feed_cmd.add_argument("tenant_id")
+    tenant_feed_cmd.add_argument("--after", type=int, default=0)
     cmp_cmd = commands.add_parser("compare")
     cmp_cmd.add_argument("direct_origin")
     cmp_cmd.add_argument("paid_origin")
+    commands.add_parser("poll-status")
+    poll_cmd = commands.add_parser("poll-once")
+    poll_cmd.add_argument("origin")
+    poll_cmd.add_argument("file", type=Path)
+    erp_cmd = commands.add_parser("erp-sync")
+    erp_cmd.add_argument("tenant_id")
+    erp_cmd.add_argument("--base-url", required=True)
+    erp_cmd.add_argument("--token", required=True)
+    erp_cmd.add_argument("--after", type=int, default=0)
     out = commands.add_parser("changes")
     out.add_argument("--after", type=int, default=0)
     out.add_argument("--limit", type=int, default=100)
@@ -91,7 +160,9 @@ def main():
     eval_cmd.add_argument("catalogue", type=Path)
     eval_cmd.add_argument("--model", action="store_true")
     eval_cmd.add_argument("--provider", choices=["baseline", "openrouter", "gemini-decision-1", "jev"], default=None)
-    commands.add_parser("serve").add_argument("--port", type=int, default=8765)
+    serve_cmd = commands.add_parser("serve")
+    serve_cmd.add_argument("--port", type=int, default=8765)
+    serve_cmd.add_argument("--require-auth", action="store_true")
     args = parser.parse_args()
     if args.cmd == "notice":
         print(json.dumps(parse_notice(args.text.read_text()), indent=2))
@@ -101,6 +172,9 @@ def main():
         return
     if args.cmd == "cancellation":
         print(json.dumps(parse_cancellation(args.text.read_text()), indent=2))
+        return
+    if args.cmd == "extract":
+        print(json.dumps(extract_notice_fields(args.text.read_text()), indent=2))
         return
     if args.cmd == "portals":
         print(json.dumps({"families": PORTAL_FAMILIES, "portals": DEFAULT_PORTALS}, indent=2))
@@ -114,7 +188,7 @@ def main():
         return
     with closing(connect(args.db)) as db:
         if args.cmd == "serve":
-            serve(db, args.port)
+            serve(db, args.port, require_auth=args.require_auth)
         elif args.cmd == "ingest":
             for file in args.file:
                 print(ingest(db, file.read_bytes()))
@@ -122,6 +196,29 @@ def main():
             print(json.dumps(snapshot(db), indent=2))
         elif args.cmd == "revoke":
             print(json.dumps(revoke_source(db, args.origin), indent=2))
+        elif args.cmd == "partner-create":
+            print(json.dumps(create_partner(db, args.partner_id, args.origins), indent=2))
+        elif args.cmd == "tenant-register":
+            catalogue = json.loads(args.catalogue.read_text())
+            print(json.dumps(register_tenant(db, args.tenant_id, args.partner_id, catalogue, catalogue_version=args.version), indent=2))
+        elif args.cmd == "tenant-assess":
+            chooser, method_name = get_chooser(args.provider)
+            print(json.dumps(assess_tenant(db, args.tenant_id, after=args.after, chooser=chooser, method_name=method_name), indent=2))
+        elif args.cmd == "tenant-feed":
+            print(json.dumps(tenant_feed(db, args.tenant_id, after=args.after), indent=2))
+        elif args.cmd == "poll-status":
+            print(json.dumps(poll_status(db), indent=2))
+        elif args.cmd == "poll-once":
+            path = args.file
+            print(json.dumps(poll_source(db, args.origin, lambda: path.read_bytes()), indent=2))
+        elif args.cmd == "erp-sync":
+            client = ErpNextConnector(args.base_url, args.token)
+            page = tenant_feed(db, args.tenant_id, after=args.after)
+            for item in page["events"]:
+                release = db.execute("SELECT * FROM releases WHERE cursor=?", (item["cursor"],)).fetchone()
+                from .ledger import _row_to_event
+                event = _row_to_event(release)
+                print(json.dumps(client.sync_event(event, item, args.tenant_id)))
         elif args.cmd == "compare":
             print(json.dumps(compare_sources(db, args.direct_origin, args.paid_origin), indent=2))
         elif args.cmd == "assess":

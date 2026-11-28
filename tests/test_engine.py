@@ -400,3 +400,168 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(jina_ev["evidence"]["publisher_id"], "85/EE/Elect/2026-27")
         self.assertEqual(jina_ev["facts"]["estimated_cost_inr"], 348304)
         self.assertEqual(jina_ev["facts"]["deadline"], "2026-12-04T15:30:00+05:30")
+
+
+class PartnerAndErp(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.db = connect(Path(folder.name) / "ledger.sqlite")
+        self.addCleanup(self.db.close)
+
+    def test_partner_auth_and_tenant_isolation(self):
+        import json as json_lib
+        from engine.ledger import (
+            assess_tenant,
+            authenticate_partner,
+            create_partner,
+            register_tenant,
+            tenant_feed,
+        )
+
+        ingest(self.db, ISSUE)
+        ingest(self.db, UPDATE)
+        ingest(self.db, NOTICE)
+        ingest(self.db, GEPNIC_NOTICE)
+        ingest(self.db, OCDS_RELEASE)
+
+        partner = create_partner(self.db, "pilot-erp", ["synthetic-boq", "iitk-gem"])
+        token = partner["token"]
+        scope = authenticate_partner(self.db, f"Bearer {token}")
+        self.assertEqual(scope["partner_id"], "pilot-erp")
+
+        scoped_feed = feed(self.db, origins=scope["origins"])["events"]
+        self.assertEqual({e["evidence"]["origin"] for e in scoped_feed}, {"synthetic-boq", "iitk-gem"})
+
+        with self.assertRaises(PermissionError):
+            authenticate_partner(self.db, "Bearer invalid-token")
+
+        register_tenant(self.db, "grasp-electricals", "pilot-erp", CAT)
+        results = assess_tenant(self.db, "grasp-electricals")
+        self.assertEqual(len(results), 3)
+        self.assertEqual(results[0]["sku"], "DEMO-4P63")
+        self.assertEqual(results[1]["status"], "needs_review")
+        self.assertEqual(results[2]["sku"], None)
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM tenant_assessments WHERE tenant_id='grasp-electricals' AND origin='assam-ocds'"
+        ).fetchone())
+        tf = tenant_feed(self.db, "grasp-electricals")
+        self.assertEqual(len(tf["events"]), 3)
+
+        other_partner = create_partner(self.db, "other-erp", ["synthetic-boq"])
+        register_tenant(self.db, "other-supplier", "other-erp", CAT)
+        other_results = assess_tenant(self.db, "other-supplier")
+        self.assertEqual(len(other_results), 2)
+
+    def test_budget_tracking_and_working_days(self):
+        from datetime import datetime
+        from engine.ledger import consume_budget, poll_source
+
+        saturday = datetime.fromisoformat("2026-11-28T10:00:00+05:30")
+        with self.assertRaisesRegex(ValueError, "working days"):
+            consume_budget(self.db, "tender-impulse", now=saturday)
+        monday = datetime.fromisoformat("2026-11-30T10:00:00+05:30")
+        res = consume_budget(self.db, "tender-impulse", now=monday)
+        self.assertEqual(res["used_today"], 1)
+
+        for _ in range(10):
+            consume_budget(self.db, "iitk-gem", now=monday)
+        self.assertEqual(
+            self.db.execute("SELECT requests FROM budget_usage WHERE origin='iitk-gem'").fetchone()["requests"],
+            10,
+        )
+
+        ingest(self.db, PAID_SAMPLE)
+        poll = poll_source(self.db, "iitk-gem", lambda: NOTICE)
+        self.assertGreater(poll["cursor"], 0)
+
+    def test_grounded_extraction_verifier(self):
+        from engine.assess import verify_extracted_fields
+
+        source = Path(F / "gepnic-notice.txt").read_text()
+        extracted = {
+            "tender_id": "2026_CPWD_810001_1",
+            "emd_inr": 50000,
+            "amps": 63,
+            "deadline": "2026-11-15T18:00:00+05:30",
+            "hallucinated_quantity": 9999,
+        }
+        verified, unverified = verify_extracted_fields(extracted, source)
+        self.assertEqual(verified["tender_id"], "2026_CPWD_810001_1")
+        self.assertEqual(verified["emd_inr"], 50000)
+        self.assertEqual(verified["amps"], 63)
+        self.assertIsNone(verified["hallucinated_quantity"])
+        self.assertEqual(unverified, ["hallucinated_quantity"])
+
+    def test_erpnext_connector_contract(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from engine.erp import ErpNextConnector
+
+        state = {"next_id": 1, "opps": {}}
+
+        class FakeFrappeHandler(BaseHTTPRequestHandler):
+            def _json(self, payload, status=200):
+                raw = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                if "custom_sayonyx_process_id" in self.path:
+                    matches = list(state["opps"].values())
+                    self._json({"data": matches})
+                else:
+                    self._json({"data": []})
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(length))["data"]
+                name = f"OPP-{state['next_id']:04d}"
+                state["next_id"] += 1
+                record = {
+                    "name": name,
+                    "opportunity_owner": "sales@example.com",
+                    "sales_stage": "Prospecting",
+                    "notes": "ERP-owned note",
+                    **payload,
+                }
+                state["opps"][name] = record
+                self._json({"data": record})
+
+            def do_PUT(self):
+                length = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(length))["data"]
+                name = self.path.rsplit("/", 1)[-1]
+                state["opps"][name].update(payload)
+                self._json({"data": state["opps"][name]})
+
+        server = HTTPServer(("127.0.0.1", 0), FakeFrappeHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        ingest(self.db, ISSUE)
+        ev = feed(self.db)["events"][0]
+        client = ErpNextConnector(f"http://127.0.0.1:{server.server_port}", "key:secret")
+        res1 = client.sync_event(ev, {"status": "spec_match", "sku": "DEMO-4P63"}, "grasp-electricals")
+        self.assertEqual(res1["action"], "created")
+        res2 = client.sync_event(ev, {"status": "spec_match", "sku": "DEMO-4P63"}, "grasp-electricals")
+        self.assertEqual(res2["action"], "stale")
+        self.assertEqual(len(state["opps"]), 1)
+
+        ingest(self.db, UPDATE)
+        ev2 = feed(self.db, after=ev["cursor"])["events"][0]
+        res3 = client.sync_event(ev2, {"status": "needs_review", "sku": None}, "grasp-electricals")
+        self.assertEqual(res3["action"], "updated")
+        stored = next(iter(state["opps"].values()))
+        self.assertEqual(stored["custom_sayonyx_revision"], 2)
+        self.assertEqual(stored["custom_sayonyx_review_required"], 1)
+        self.assertIsNone(stored["custom_sayonyx_sku"])
+        self.assertEqual(stored["opportunity_owner"], "sales@example.com")
+        self.assertEqual(stored["sales_stage"], "Prospecting")
+        self.assertEqual(stored["notes"], "ERP-owned note")

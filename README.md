@@ -11,6 +11,28 @@ A local Python 3.12 reference implementation of the government tender feed. Star
     python3 -m engine evaluate fixtures/catalogue.json
     make serve
 
+### Multi-tenant partner delivery
+
+    python3 -m engine partner-create pilot-erp synthetic-boq iitk-gem cppp-eprocure
+    python3 -m engine tenant-register grasp-electricals pilot-erp fixtures/catalogue.json
+    python3 -m engine tenant-assess grasp-electricals --provider jev
+    python3 -m engine tenant-feed grasp-electricals
+    python3 -m engine serve --require-auth --port 8765
+
+Authenticated endpoints (send `Authorization: Bearer <partner-token>`):
+
+* `GET /v1/changes?after=N` — filtered to partner-granted origins and `api_display` rights.
+* `GET /v1/snapshot` — latest releases per process + `high_water_cursor`.
+* `GET /v1/tenders/{publisher_id}` and `/v1/tenders/{publisher_id}/releases/{version}`.
+* `GET /v1/assessments?tenant=<tenant_id>` — tenant-isolated catalogue matches.
+
+Budgeted polling and ERP sync:
+
+    python3 -m engine poll-once iitk-gem fixtures/notice-excerpt.txt
+    python3 -m engine poll-status
+    python3 -m engine erp-sync grasp-electricals --base-url http://localhost:8000 --token key:secret
+    python3 -m engine extract fixtures/gepnic-notice.txt
+
 Read `http://127.0.0.1:8765/v1/changes?after=0`, `http://127.0.0.1:8765/v1/snapshot`, `http://127.0.0.1:8765/v1/portals`, or `http://127.0.0.1:8765/v1/tenders/DEMO-001` in a second terminal. Records include a commit-order cursor, a release, its original source digest and the changed fields. Repeat the demo to check replay. The default DB is `.local/tenders.sqlite`. Supply `--db PATH` before the command to start an independent ledger. The server is a loopback-only development reader.
 
 ## What the demo proves
