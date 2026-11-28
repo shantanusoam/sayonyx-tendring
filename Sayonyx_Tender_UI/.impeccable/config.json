@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "organic-clip-path",
+        "value": "*",
+        "files": [
+          "Sayonyx_Tender_UI/style.css"
+        ],
+        "createdAt": "2026-11-28T17:23:00.397Z",
+        "reason": "Geometric logo bolt: .mark is a 10-vertex straight-line polygon forming the Sayonyx brand glyph in the nav rail, no curves and no path(). The rule's own exemption is geometry (cut corners, diagonals, hexagons); it targets torn/blob/silhouette contours approximating photographic material. Not applicable."
+      }
+    ]
+  }
+}

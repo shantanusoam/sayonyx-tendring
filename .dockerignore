@@ -1,0 +1,15 @@
+.git
+.github
+.serena
+.opencode
+.local
+.env
+tests
+docs
+scripts
+**/__pycache__
+*.pyc
+*.sqlite
+*.jpeg
+*.jpg
+*.png

@@ -1,0 +1,49 @@
+# Serves the console and proxies /v1/ to the engine from the same origin.
+#
+# Same-origin is the point: the engine sends no CORS headers, so a browser may not call it
+# cross-origin. Proxying under one host removes the need for CORS entirely.
+#
+# The partner token is attached here, server-side. The browser never receives it. Anyone who can
+# reach this port therefore holds the partner's read access — put real authentication in front of
+# this listener before exposing it beyond localhost or a trusted network.
+
+server {
+    listen       ${WEB_PORT};
+    server_name  _;
+
+    root  /usr/share/nginx/html;
+    index index.html;
+
+    server_tokens off;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache" always;
+    }
+
+    # Generated at container start; must never be cached across a token or tenant change.
+    location = /config.js {
+        add_header Cache-Control "no-store" always;
+        add_header Content-Type "application/javascript" always;
+    }
+
+    location /v1/ {
+        proxy_pass         http://${ENGINE_HOST}:${ENGINE_PORT};
+        proxy_http_version 1.1;
+
+        # Replace whatever the browser sent. The real grant is held only by this proxy.
+        proxy_set_header   Authorization "Bearer ${SAYONYX_PARTNER_TOKEN}";
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+
+        # The reference reader is single-threaded; a long feed walk must not be cut short.
+        proxy_read_timeout 60s;
+        proxy_buffering    off;
+
+        add_header Cache-Control "no-store" always;
+    }
+}
