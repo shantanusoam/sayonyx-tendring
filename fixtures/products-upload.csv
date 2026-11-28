@@ -1,0 +1,11 @@
+sku,item,poles,amps,brand,description,unit_price_inr
+GRASP-4P63,breaker,4,63,Schneider,4-pole 63A MCCB molded case circuit breaker,850
+GRASP-2P40,isolator,2,40,L&T,2-pole 40A isolator switch disconnector,320
+GRASP-SRV-R450,server,,,Dell,PowerEdge R450 rack server 1U,185000
+GRASP-CAM-DOME,camera,,,Hikvision,4MP IP dome camera with night vision,4200
+GRASP-PANEL-LT,panel,,,ABB,LT distribution panel 400A 3-phase,125000
+GRASP-CABLE-4C16,cable,,,Polycab,4-core 16 sqmm LT XLPE armoured cable,185
+GRASP-UPS-10KVA,ups,,,APC,10kVA online UPS with battery backup,145000
+GRASP-SOLAR-545W,solar,,,Waaree,545Wp mono PERC solar PV module,12500
+GRASP-FW-200F,firewall,,,Fortinet,FortiGate 200F next-gen firewall UTM,95000
+GRASP-AC-2T,ac,,,Daikin,2-ton 5-star split air conditioner inverter,48000

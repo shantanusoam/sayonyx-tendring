@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .assess import assess, evaluate_suite, extract_notice_fields, get_chooser
 from .companies import competitor_intel, enrich_company_online, ingest_companies, list_companies
+from .discovery import run_product_pipeline
 from .erp import ErpNextConnector
 from .ledger import (
     assess_tenant,
@@ -180,6 +181,12 @@ def main():
     predict_cmd.add_argument("publisher_id")
     predict_cmd.add_argument("--tenant")
     predict_cmd.add_argument("--provider", choices=["jev"], default=None)
+    upload_cmd = commands.add_parser("upload-catalogue")
+    upload_cmd.add_argument("file", type=Path)
+    upload_cmd.add_argument("--tenant", required=True)
+    upload_cmd.add_argument("--partner", required=True)
+    upload_cmd.add_argument("--no-ai", action="store_true")
+    upload_cmd.add_argument("--competitors", action="store_true")
     erp_cmd = commands.add_parser("erp-sync")
     erp_cmd.add_argument("tenant_id")
     erp_cmd.add_argument("--base-url", required=True)
@@ -262,6 +269,12 @@ def main():
             print(json.dumps(competitor_intel(db, item=args.item, buyer=args.buyer), indent=2))
         elif args.cmd == "predict":
             print(json.dumps(predict_tender_competition(db, args.publisher_id, tenant_id=args.tenant, provider=args.provider), indent=2))
+        elif args.cmd == "upload-catalogue":
+            raw = args.file.read_bytes()
+            result = run_product_pipeline(db, args.tenant, args.partner, raw, use_ai=not args.no_ai)
+            if not args.competitors:
+                result.pop("competitor_analysis", None)
+            print(json.dumps(result, indent=2))
         elif args.cmd == "erp-sync":
             client = ErpNextConnector(args.base_url, args.token)
             page = tenant_feed(db, args.tenant_id, after=args.after)
