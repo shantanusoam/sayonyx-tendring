@@ -668,3 +668,60 @@ class ProductDiscovery(unittest.TestCase):
         self.assertGreater(len(products), 0)
         items = [p["item"] for p in products]
         self.assertIn("breaker", items)
+
+
+class Onboarding(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.db = connect(Path(folder.name) / "ledger.sqlite")
+        self.addCleanup(self.db.close)
+
+    def test_gstin_decoding(self):
+        from engine.companies import decode_gstin
+
+        info = decode_gstin("24AABFS5678M1ZQ")
+        self.assertTrue(info["valid_format"])
+        self.assertEqual(info["registered_state"], "Gujarat")
+        self.assertEqual(info["pan"], "AABFS5678M")
+        self.assertEqual(info["entity_constitution"], "Partnership Firm / LLP")
+        info2 = decode_gstin("27AAACV1234K1ZP")
+        self.assertEqual(info2["registered_state"], "Maharashtra")
+        self.assertEqual(info2["entity_constitution"], "Company")
+        self.assertFalse(decode_gstin("INVALID")["valid_format"])
+
+    def test_freeform_product_spec_extraction(self):
+        from engine.discovery import parse_freeform_products, _parse_product_row
+
+        products = parse_freeform_products("Schneider 4P 63A MCCB @ Rs 850\nL&T 2-Pole 40A Isolator Rs 320")
+        self.assertEqual(len(products), 2)
+        self.assertEqual(products[0]["item"], "breaker")
+        self.assertEqual(products[0]["poles"], 4)
+        self.assertEqual(products[0]["amps"], 63)
+        self.assertEqual(products[0]["brand"], "Schneider")
+        self.assertEqual(products[0]["unit_price_inr"], 850.0)
+        self.assertEqual(products[1]["item"], "isolator")
+        self.assertEqual(products[1]["poles"], 2)
+        self.assertEqual(products[1]["amps"], 40)
+
+    def test_onboard_customer_end_to_end(self):
+        from engine.discovery import onboard_customer
+
+        ingest(self.db, ISSUE)
+        ingest(self.db, UPDATE)
+        ingest(self.db, (F / "gem-award-excerpt.txt").read_bytes())
+        ingest(self.db, (F / "gepnic-award.json").read_bytes())
+
+        result = onboard_customer(
+            self.db,
+            "Grasp Electricals",
+            gstin="24AABFS5678M1ZQ",
+            starter_pack="electrical-switchgear",
+        )
+        self.assertEqual(result["tenant_id"], "grasp-electricals")
+        self.assertEqual(result["gstin_info"]["registered_state"], "Gujarat")
+        self.assertEqual(result["input_mode"], "starter_pack:electrical-switchgear")
+        self.assertGreater(result["tenders_matched"], 0)
+        self.assertIn("DEMO-001", [m["tender"] for m in result["matches"]])
+        self.assertGreater(len(result["products_normalized"]), 0)
+        self.assertIn("breaker", [p["item"] for p in result["products_normalized"]])

@@ -9,8 +9,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .assess import assess, evaluate_suite, extract_notice_fields, get_chooser
-from .companies import competitor_intel, enrich_company_online, ingest_companies, list_companies
-from .discovery import run_product_pipeline
+from .companies import competitor_intel, decode_gstin, enrich_company_online, ingest_companies, list_companies
+from .discovery import STARTER_CATALOGUES, onboard_customer, run_product_pipeline
 from .erp import ErpNextConnector
 from .ledger import (
     assess_tenant,
@@ -28,7 +28,7 @@ from .ledger import (
     snapshot,
     tenant_feed,
 )
-from .portals import DEFAULT_PORTALS, PORTAL_FAMILIES
+from .companies import decode_gstin
 from .predict import predict_tender_competition
 from .sources import parse_cancellation, parse_extension, parse_notice
 
@@ -42,6 +42,28 @@ def make_handler(db, require_auth=False):
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
+
+        def do_POST(self):
+            url = urlsplit(self.path)
+            if url.path == "/v1/onboard":
+                try:
+                    length = int(self.headers.get("Content-Length", 0))
+                    raw = self.rfile.read(length).decode("utf-8")
+                    payload = json.loads(raw) if raw else {}
+                    result = onboard_customer(
+                        db,
+                        payload["company_name"],
+                        gstin=payload.get("gstin"),
+                        raw_products=payload.get("products_text") or payload.get("products_csv"),
+                        starter_pack=payload.get("starter_pack"),
+                        partner_id=payload.get("partner_id", "pilot-erp"),
+                    )
+                except (ValueError, KeyError) as error:
+                    self._send_json({"error": str(error)}, status=400)
+                    return
+                self._send_json(result)
+                return
+            self.send_error(404)
 
         def do_GET(self):
             url = urlsplit(self.path)
@@ -72,6 +94,13 @@ def make_handler(db, require_auth=False):
                 return
             if url.path == "/v1/portals":
                 self._send_json({"families": PORTAL_FAMILIES, "portals": DEFAULT_PORTALS})
+                return
+            if url.path == "/v1/starter-packs":
+                self._send_json({"packs": {k: {"name": v["name"], "description": v["description"], "product_count": len(v["products"])} for k, v in STARTER_CATALOGUES.items()}})
+                return
+            if url.path == "/v1/onboard/decode-gstin":
+                q = parse_qs(url.query)
+                self._send_json(decode_gstin(q.get("gstin", [""])[0]))
                 return
             if url.path == "/v1/companies":
                 self._send_json({"companies": list_companies(db)})
@@ -187,6 +216,14 @@ def main():
     upload_cmd.add_argument("--partner", required=True)
     upload_cmd.add_argument("--no-ai", action="store_true")
     upload_cmd.add_argument("--competitors", action="store_true")
+    onboard_cmd = commands.add_parser("onboard")
+    onboard_cmd.add_argument("company_name")
+    onboard_cmd.add_argument("--gstin")
+    onboard_cmd.add_argument("--file", type=Path)
+    onboard_cmd.add_argument("--text")
+    onboard_cmd.add_argument("--starter-pack", choices=list(STARTER_CATALOGUES.keys()))
+    onboard_cmd.add_argument("--partner", default="pilot-erp")
+    commands.add_parser("starter-packs")
     erp_cmd = commands.add_parser("erp-sync")
     erp_cmd.add_argument("tenant_id")
     erp_cmd.add_argument("--base-url", required=True)
@@ -275,6 +312,21 @@ def main():
             if not args.competitors:
                 result.pop("competitor_analysis", None)
             print(json.dumps(result, indent=2))
+        elif args.cmd == "onboard":
+            if args.gstin:
+                print("GSTIN decoded:", json.dumps(decode_gstin(args.gstin), indent=2))
+            raw = args.file.read_bytes() if args.file else args.text
+            result = onboard_customer(
+                db,
+                args.company_name,
+                gstin=args.gstin,
+                raw_products=raw,
+                starter_pack=args.starter_pack,
+                partner_id=args.partner,
+            )
+            print(json.dumps(result, indent=2))
+        elif args.cmd == "starter-packs":
+            print(json.dumps({k: {"name": v["name"], "description": v["description"], "product_count": len(v["products"])} for k, v in STARTER_CATALOGUES.items()}, indent=2))
         elif args.cmd == "erp-sync":
             client = ErpNextConnector(args.base_url, args.token)
             page = tenant_feed(db, args.tenant_id, after=args.after)
